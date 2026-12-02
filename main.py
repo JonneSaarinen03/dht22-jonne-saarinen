@@ -2,73 +2,150 @@ import dht
 import machine
 import time
 import network
+import socket
 from umqtt.simple import MQTTClient
+
+# DHT22-anturi GPIO21-pinnissä
 sensor = dht.DHT22(machine.Pin(21))
 
-# liitytään wi-fi-verkkoon
+# Pico W:n sisäinen LED
+led = machine.Pin("LED", machine.Pin.OUT)
+led.off()
+
+# Wi-Fi-yhteys
 SSID = "Omahotspot"
 PASSWORD = "Jonnes12"
+
 wlan = network.WLAN(network.STA_IF)
 wlan.active(True)
 wlan.connect(SSID, PASSWORD)
-print("Yhdistetään verkkoon…")
+
+print("Yhdistetään verkkoon...")
+
 while not wlan.isconnected():
-	time.sleep(1)
+    time.sleep(1)
+
 ip = wlan.ifconfig()[0]
 print("IP-osoite:", ip)
 
-# yhdistetään mqtt-brokeriin
+# MQTT-yhteys
 client = MQTTClient(
-b"picow",
-b"iot.research.hamk.fi",
-keepalive=60
+    b"picow",
+    b"iot.research.hamk.fi",
+    keepalive=60
 )
+
 client.connect()
+print("MQTT-yhteys muodostettu!")
 
-# Alustetaan edelliset mittausarvot
-edellinen_lampotila = None
-edellinen_kosteus = None
+# HTTP-palvelimen käynnistys
+addr = socket.getaddrinfo("0.0.0.0", 80)[0][-1]
+server = socket.socket()
+server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+server.bind(addr)
+server.listen(1)
 
-try:
-    while True:
-        try:
-            # Luetaan anturin arvot
+print("HTTP-palvelin käynnissä!")
+print("Avaa selaimessa:", ip)
+
+# HTML-verkkosivu
+
+
+
+html = """<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>FoCarin ohjaus</title>
+</head>
+<body>
+    <h1>FoCarin ohjaus</h1>
+    <p>DHT22 lämpötila- ja kosteusmittaus</p>
+
+    <button onclick="lahetaTiedot()">Lähetä tiedot</button>
+
+    <p id="tila">Odotetaan painallusta...</p>
+
+    <script>
+        function lahetaTiedot() {
+            document.getElementById("tila").innerText =
+                "Lähetetään mittausarvoja...";
+
+            fetch("/mittaus")
+                .then(response => response.text())
+                .then(data => {
+                    document.getElementById("tila").innerText = data;
+                })
+                .catch(error => {
+                    document.getElementById("tila").innerText =
+                        "Virhe: " + error;
+                });
+        }
+    </script>
+</body>
+</html>
+"""
+
+while True:
+    conn, addr = server.accept()
+    print("Yhteys:", addr)
+
+    try:
+        request = conn.recv(1024).decode()
+        print("Pyyntö:", request)
+
+        if "GET /mittaus " in request:
+
+            print("Mittauspainiketta painettu!")
+
             sensor.measure()
+
             lampotila = sensor.temperature()
             kosteus = sensor.humidity()
 
-            print(lampotila, "°C", kosteus, "%")
+            print("Lämpötila:", lampotila, "°C")
+            print("Kosteus:", kosteus, "%")
 
-            # Lähetetään lämpötila, jos arvo on muuttunut
-            if lampotila != edellinen_lampotila:
-                client.publish(
-                    b"HAMK/Fo/DHT22/2606338/lampotila",
-                    b"lampotila muuttui"
-                )
-                edellinen_lampotila = lampotila
+            client.publish(
+                b"HAMK/Fo/DHT22/2606338/lampotila",
+                str(lampotila).encode()
+            )
 
-                print("Lämpötila: MQTT-viesti lähetetty.")
-            else:
-                print("Lämpötila: Ei lähetetty, arvo ennallaan.")
+            client.publish(
+                b"HAMK/Fo/DHT22/2606338/kosteus",
+                str(kosteus).encode()
+            )
 
-            # Lähetetään kosteus, jos arvo on muuttunut
-            if kosteus != edellinen_kosteus:
-                client.publish(
-                    b"HAMK/Fo/DHT22/2606338/kosteus",
-                    b"kosteus muuttui"
-                )
-                edellinen_kosteus = kosteus
+            print("MQTT-viestit lähetetty!")
 
-                print("Kosteus: MQTT-viesti lähetetty.")
-            else:
-                print("Kosteus: Ei lähetetty, arvo ennallaan.")
+            led.on()
+            time.sleep(2)
+            led.off()
 
-        except (RuntimeError, OSError) as virhe:
-            print("Mittaus- tai yhteysvirhe:", virhe)
+            vastaus = (
+                "Mittaus onnistui! Lämpötila: {} °C, "
+                "kosteus: {} %"
+            ).format(lampotila, kosteus)
 
-        # Odotetaan 10 sekuntia
-        time.sleep(10)
+            content_type = "text/plain"
 
-# lopetetaan ohjelma
-except KeyboardInterrupt:
-    print("\nOhjelma lopetetaan.")
+        else:
+            vastaus = html
+            content_type = "text/html"
+
+        response = (
+            "HTTP/1.1 200 OK\r\n"
+            "Content-Type: " + content_type + "; charset=utf-8\r\n"
+            "Content-Length: " + str(len(vastaus.encode())) + "\r\n"
+            "Connection: close\r\n"
+            "\r\n"
+        ).encode() + vastaus.encode()
+
+        conn.sendall(response)
+
+    except (OSError, RuntimeError) as virhe:
+        print("Virhe:", virhe)
+
+    finally:
+        conn.close()
