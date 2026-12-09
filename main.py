@@ -21,8 +21,8 @@ led.off()
 
 # WIFI
 
-SSID = "Omahotspot"
-PASSWORD = "Jonnes12"
+SSID = "HAMKvisitor"
+PASSWORD = "hamkvisitor"
 
 wlan = network.WLAN(network.STA_IF)
 wlan.active(True)
@@ -95,128 +95,68 @@ def mqtt_laheta(topic, viesti):
 # HTML-sivu
 
 html = """<!DOCTYPE html>
-<html lang="fi">
-
+<html>
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-
-<title>FoCarin ohjaus</title>
-
-<style>
-
-body {
-    font-family: Arial;
-    text-align: center;
-    background: #20252b;
-    color: white;
-}
-
-h1 {
-    margin-top: 25px;
-}
-
-button {
-    width: 110px;
-    height: 75px;
-    margin: 6px;
-    font-size: 25px;
-    border: none;
-    border-radius: 12px;
-    background: #3498db;
-    color: white;
-}
-
-button:active {
-    background: #1d5f89;
-}
-
-.stop {
-    background: #e74c3c;
-}
-
-.measure {
-    background: #27ae60;
-    width: 230px;
-    height: 55px;
-    font-size: 18px;
-}
-
-.controls {
-    margin-top: 30px;
-}
-
-#tila {
-    margin-top: 25px;
-    font-size: 18px;
-}
-
-</style>
-
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>FoCarin ohjaus</title>
 </head>
-
 <body>
+    <h1>FoCarin ohjaus</h1>
+    <p>DHT22 lämpötila- ja kosteusmittaus</p>
 
-<h1>FoCarin ohjaus</h1>
-
-<div class="controls">
+    <button onclick="lahetaTiedot()">Lähetä tiedot</button>
+    <div class="controls">
 
     <div>
-        <button onclick="ohjaa('eteen')">▲</button>
+        <button onclick="ohjaa('eteen')">eteen</button>
     </div>
 
     <div>
-        <button onclick="ohjaa('vasen')">◀</button>
+        <button onclick="ohjaa('vasen')">vasen</button>
 
         <button class="stop"
-        onclick="ohjaa('stop')">■</button>
+        onclick="ohjaa('stop')">pysähdy</button>
 
-        <button onclick="ohjaa('oikea')">▶</button>
+        <button onclick="ohjaa('oikea')">oikea</button>
     </div>
 
     <div>
-        <button onclick="ohjaa('taakse')">▼</button>
+        <button onclick="ohjaa('taakse')">taakse</button>
     </div>
+   
 
-</div>
+    <p id="tila">Odotetaan painallusta...</p>
 
-<hr>
+    <script>
 
-<h2>Anturit</h2>
+        function ohjaa(suunta) {
 
-<button class="measure"
-onclick="mittaa()">Mittaa lämpötila ja kosteus</button>
+            fetch("/ohjaus?suunta=" + suunta)
+            .then(response => response.text())
+            .then(data => {
+                document.getElementById("tila").innerText = data;
+            })
+        .catch(error => {
+            document.getElementById("tila").innerText = error;
+            });
+        }
 
-<script>
+        function lahetaTiedot() {
+            document.getElementById("tila").innerText =
+                "Lähetetään mittausarvoja...";
 
-function ohjaa(suunta) {
-
-    fetch("/ohjaus?suunta=" + suunta)
-    .then(response => response.text())
-    .then(data => {
-        document.getElementById("tila").innerText = data;
-    })
-    .catch(error => {
-        document.getElementById("tila").innerText = error;
-    });
-
-}
-
-function mittaa() {
-
-    document.getElementById("tila").innerText =
-        "Mitataan...";
-
-    fetch("/mittaus")
-    .then(response => response.text())
-    .then(data => {
-        document.getElementById("tila").innerText = data;
-    });
-
-}
-
-</script>
-
+            fetch("/mittaus")
+                .then(response => response.text())
+                .then(data => {
+                    document.getElementById("tila").innerText = data;
+                })
+                .catch(error => {
+                    document.getElementById("tila").innerText =
+                        "Virhe: " + error;
+                });
+        }
+    </script>
 </body>
 </html>
 """
@@ -259,23 +199,23 @@ while True:
 
         if "GET /ohjaus?" in request:
 
-            if "suunta=eteen" in request:
+            if "eteen" in request:
                 eteenpäin()
                 vastaus = "Auto liikkuu eteenpäin!"
 
-            elif "suunta=taakse" in request:
+            elif "taakse" in request:
                 taaksepäin()
                 vastaus = "Auto liikkuu taaksepäin!"
 
-            elif "suunta=vasen" in request:
+            elif "vasen" in request:
                 käännyvasemmalle()
                 vastaus = "Auto kääntyy vasemmalle!"
 
-            elif "suunta=oikea" in request:
+            elif "oikea" in request:
                 käännyoikealle()
                 vastaus = "Auto kääntyy oikealle!"
 
-            elif "suunta=stop" in request:
+            elif "pysähdy" in request:
                 pysähdy()
                 vastaus = "Auto pysäytetty!"
 
@@ -300,13 +240,13 @@ while True:
             print("Kosteus:", kosteus, "%")
 
             mqtt_laheta(
-                b"HAMK/Fo/DHT22/2606338/lampotila",
-                lampotila
+                b"HAMK/Fo/amk1021599/lampotila",
+                str(lampotila)
             )
 
             mqtt_laheta(
-                b"HAMK/Fo/DHT22/2606338/kosteus",
-                kosteus
+                b"HAMK/Fo/amk1021599/kosteus",
+                str(kosteus)
             )
 
             led.on()
